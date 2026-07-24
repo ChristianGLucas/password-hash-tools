@@ -1,0 +1,176 @@
+name: christiangeorgelucas/password-hash-tools
+version: 0.1.0
+language: go
+description: >-
+  Composable Axiom password-storage hashing nodes wrapping BSD-3-Clause
+  golang.org/x/crypto — memory-hard and iterated key-derivation functions for
+  hashing and verifying passwords (Argon2id per RFC 9106, bcrypt, scrypt per
+  RFC 7914, and PBKDF2-HMAC per RFC 8018), plus PHC-string inspection and a
+  needs-rehash cost-upgrade check. Distinct from hash-tools (general-purpose
+  cryptographic digests/HMAC/HKDF — fast, not for password storage) and from
+  password-strength-tools (zxcvbn strength estimation only, no hashing).
+  Verification is constant-time; hashing is deterministic given the same
+  password, salt, and cost parameters (bcrypt excepted — it generates its own
+  random salt internally, by design).
+license: MIT
+author: Christian George Lucas
+tags:
+  - password
+  - password-hash
+  - argon2
+  - argon2id
+  - bcrypt
+  - scrypt
+  - pbkdf2
+  - kdf
+  - security
+  - authentication
+nodes:
+    - name: HashArgon2id
+      input: HashArgon2IdInput
+      output: PasswordHash
+      description: >-
+        Derive a password hash using Argon2id (RFC 9106), the OWASP-
+        recommended default for new password storage. Takes the password, a
+        caller-supplied salt (>= 8 bytes, decoded per salt_encoding —
+        base64/base64url/hex/utf8), and memory/iteration/parallelism/key-
+        length cost parameters (each defaults to a reasonable value — 64 MiB
+        / 3 passes / 4 lanes / 32-byte key — when left 0). Returns a
+        standard, PHC-format hash string (interoperable with the Argon2
+        reference implementation and any other PHC-compliant library) plus
+        the raw derived key as hex/base64 and the salt actually used.
+        Deterministic: the same password, salt, and parameters always
+        produce the same hash. Malformed input (bad salt encoding, empty or
+        too-short salt, parallelism over 255) returns a structured error,
+        never a crash.
+    - name: VerifyArgon2id
+      input: VerifyInput
+      output: VerifyResult
+      description: >-
+        Check a candidate password against a stored Argon2id PHC hash
+        string (as produced by HashArgon2id, or any other PHC-compliant
+        Argon2id implementation). Recomputes the hash under the string's own
+        embedded parameters and compares in constant time. A wrong password
+        is a clean non-match (matches=false, error empty) — never an error;
+        a hash string for a different algorithm returns error=
+        WRONG_ALGORITHM, and an unparseable one returns error=
+        UNKNOWN_HASH_FORMAT.
+    - name: HashBcrypt
+      input: HashBcryptInput
+      output: PasswordHash
+      description: >-
+        Derive a password hash using bcrypt. Takes the password (bcrypt only
+        examines the first 72 bytes; longer passwords return error=
+        PASSWORD_TOO_LONG rather than being silently truncated) and a cost
+        factor 4-31 (defaults to 10 when 0). Unlike this package's other
+        three hashers, bcrypt generates its own random salt internally — the
+        reference algorithm gives callers no salt-injection point — so
+        repeated calls with the same password produce a different phc_hash
+        every time; VerifyBcrypt against any of them still succeeds. Returns
+        the native bcrypt crypt string ($2a$...), interoperable with any
+        bcrypt implementation.
+    - name: VerifyBcrypt
+      input: VerifyInput
+      output: VerifyResult
+      description: >-
+        Check a candidate password against a stored bcrypt hash string
+        ($2a$/$2b$/$2y$), using bcrypt's own constant-time comparison. A
+        wrong password is a clean non-match (matches=false, error empty) —
+        never an error; a hash string for a different algorithm returns
+        error=WRONG_ALGORITHM, and an unparseable one returns error=
+        UNKNOWN_HASH_FORMAT.
+    - name: HashScrypt
+      input: HashScryptInput
+      output: PasswordHash
+      description: >-
+        Derive a password hash using scrypt (RFC 7914). Takes the password,
+        a caller-supplied non-empty salt (decoded per salt_encoding), and
+        the N/r/p cost parameters plus output key length (each defaults to
+        a reasonable value — N=16384, r=8, p=1, 32-byte key — when left 0;
+        N must be a power of 2 greater than 1, enforced by the underlying
+        library). Returns this package's own documented PHC-style string
+        ($scrypt$n=..,r=..,p=..$salt$hash — not claimed to match any third-
+        party library's scrypt string format) plus the raw derived key as
+        hex/base64 and the salt actually used. Deterministic: the same
+        password, salt, and parameters always produce the same hash.
+        Invalid cost parameters return error=INVALID_PARAMS, never a crash.
+    - name: VerifyScrypt
+      input: VerifyInput
+      output: VerifyResult
+      description: >-
+        Check a candidate password against a stored scrypt hash string (as
+        produced by HashScrypt). Recomputes the hash under the string's own
+        embedded parameters and compares in constant time. A wrong password
+        is a clean non-match (matches=false, error empty) — never an error;
+        a hash string for a different algorithm returns error=
+        WRONG_ALGORITHM, and an unparseable one returns error=
+        UNKNOWN_HASH_FORMAT.
+    - name: HashPbkdf2
+      input: HashPbkdf2Input
+      output: PasswordHash
+      description: >-
+        Derive a password hash using PBKDF2-HMAC (RFC 8018). Takes the
+        password, a caller-supplied non-empty salt (decoded per
+        salt_encoding), an iteration count (defaults to 600000 when 0 —
+        OWASP's 2023 recommendation for PBKDF2-HMAC-SHA256), the underlying
+        HMAC hash (sha1/sha256/sha384/sha512, case-insensitive, default
+        sha256), and output key length (defaults to 32 bytes). Returns this
+        package's own documented PHC-style string ($pbkdf2-sha256$i=..$salt
+        $hash — not claimed to match any third-party library's pbkdf2
+        string format) plus the raw derived key as hex/base64 and the salt
+        actually used. Deterministic: the same password, salt, and
+        parameters always produce the same hash. An unrecognized hash name
+        returns error=UNKNOWN_HASH_ALGORITHM, never a crash.
+    - name: VerifyPbkdf2
+      input: VerifyInput
+      output: VerifyResult
+      description: >-
+        Check a candidate password against a stored PBKDF2-HMAC hash string
+        (as produced by HashPbkdf2). Recomputes the hash under the string's
+        own embedded parameters and compares in constant time. A wrong
+        password is a clean non-match (matches=false, error empty) — never
+        an error; a hash string for a different algorithm returns error=
+        WRONG_ALGORITHM, and an unparseable one returns error=
+        UNKNOWN_HASH_FORMAT.
+    - name: Verify
+      input: VerifyInput
+      output: VerifyResult
+      description: >-
+        Check a candidate password against a stored hash string,
+        auto-detecting the algorithm (argon2id, bcrypt, scrypt, or pbkdf2)
+        from the string's own prefix and dispatching to the matching per-
+        algorithm verifier — for a caller that stores hashes from more than
+        one algorithm (e.g. mid-migration to a new cost target) and doesn't
+        want to track which node produced which. A wrong password is a
+        clean non-match (matches=false, error empty) — never an error; an
+        unrecognized or unparseable hash string returns error=
+        UNKNOWN_HASH_FORMAT.
+    - name: ParsePhcString
+      input: ParsePhcStringInput
+      output: PhcInfo
+      description: >-
+        Inspect a stored hash string — as produced by any of this package's
+        four Hash* nodes — and report its algorithm, embedded cost/tuning
+        parameters (as a string-keyed map: {v,m,t,p} for argon2id, {cost}
+        for bcrypt, {n,r,p} for scrypt, {i,hash} for pbkdf2), and salt
+        (base64; empty for bcrypt, whose crypt-string salt uses a non-
+        standard alphabet not re-encoded here), without verifying anything
+        against it. An empty or unrecognized/unparseable string returns
+        algorithm="unknown" and error=EMPTY_INPUT/UNKNOWN_HASH_FORMAT.
+    - name: NeedsRehash
+      input: NeedsRehashInput
+      output: NeedsRehashResult
+      description: >-
+        Decide whether a stored hash's embedded cost parameters have fallen
+        below a caller-chosen current target (e.g. after raising the
+        site-wide Argon2id memory cost) — the standard "rehash on next
+        successful login" check. Takes the stored hash string and a
+        target_params map using ParsePhcString's own parameter keys (e.g.
+        {"m":"65536","t":"3","p":"4"} for argon2id, {"cost":"12"} for
+        bcrypt). needs_rehash is true iff any parameter present in both the
+        target and the hash's own parsed params is strictly below its
+        target; a target key absent from the hash's params (or non-numeric,
+        like pbkdf2's "hash" name) is skipped, not an error. Returns the
+        hash's own parsed parameters alongside the decision. An
+        unrecognized/unparseable hash string returns error=
+        UNKNOWN_HASH_FORMAT.

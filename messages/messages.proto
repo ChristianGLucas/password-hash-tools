@@ -1,0 +1,236 @@
+// This file defines the data contracts (messages) for your Axiom package.
+// Every node's --input and --output refers to a message defined here.
+//
+// Run `axiom create message <Name>` to scaffold a new message below.
+// Run `axiom generate` to compile these definitions into language bindings in gen/.
+//
+// DOCUMENTATION
+//   Comments written directly above a message or field declaration are extracted
+//   automatically at publish time and shown in the Axiom registry as documentation.
+//   Write your descriptions there — no separate doc files needed.
+//
+//   Leading comment  (no blank line before the declaration) → registry description ✓
+//   Detached comment (blank line before the declaration)    → ignored by registry  ✗
+//
+// This file is yours to edit. Axiom only appends new message blocks — it never
+// overwrites or removes content you have written.
+
+syntax = "proto3";
+
+package christiangeorgelucas.password_hash_tools;
+
+option go_package = ".;gen";
+
+// ── Argon2id ─────────────────────────────────────────────────────────────
+
+// Input for HashArgon2id: derive a password hash using Argon2id (RFC 9106),
+// the PHC/OWASP-recommended memory-hard KDF for password storage.
+message HashArgon2IdInput {
+  // The password to hash, taken as raw UTF-8 bytes (no length limit imposed
+  // here — Argon2id has none).
+  string password = 1;
+  // The salt, decoded to bytes per `salt_encoding`. Required; must decode to
+  // at least 8 bytes (RFC 9106 S3.1's minimum; 16 is recommended).
+  string salt = 2;
+  // Decoding for `salt`: "base64" (default when empty), "base64url", "hex",
+  // or "utf8".
+  string salt_encoding = 3;
+  // Memory cost in KiB. Defaults to 65536 (64 MiB) when 0.
+  uint32 memory_kib = 4;
+  // Time cost (number of passes). Defaults to 3 when 0.
+  uint32 iterations = 5;
+  // Degree of parallelism (lanes/threads), 1-255. Defaults to 4 when 0.
+  uint32 parallelism = 6;
+  // Output key length in bytes. Defaults to 32 when 0.
+  uint32 key_len = 7;
+}
+
+// ── bcrypt ───────────────────────────────────────────────────────────────
+
+// Input for HashBcrypt: derive a password hash using bcrypt. bcrypt
+// generates its own random salt internally (the reference algorithm gives
+// callers no salt-injection point), so — unlike the other three hashers in
+// this package — repeated calls with the same password produce a different
+// `phc_hash` every time; VerifyBcrypt against any of them still succeeds.
+message HashBcryptInput {
+  // The password to hash. bcrypt's algorithm only examines the first 72
+  // bytes; golang.org/x/crypto/bcrypt errors (PASSWORD_TOO_LONG) rather than
+  // silently truncating beyond that.
+  string password = 1;
+  // Cost factor (log2 of the number of rounds), 4-31. Defaults to 10 when 0.
+  uint32 cost = 2;
+}
+
+// ── scrypt ───────────────────────────────────────────────────────────────
+
+// Input for HashScrypt: derive a password hash using scrypt (RFC 7914).
+message HashScryptInput {
+  // The password to hash, taken as raw UTF-8 bytes.
+  string password = 1;
+  // The salt, decoded to bytes per `salt_encoding`. Required, non-empty.
+  string salt = 2;
+  // Decoding for `salt`: "base64" (default when empty), "base64url", "hex",
+  // or "utf8".
+  string salt_encoding = 3;
+  // CPU/memory cost parameter N; must be a power of 2 greater than 1.
+  // Defaults to 16384 (2^14) when 0.
+  uint32 n = 4;
+  // Block size parameter r. Defaults to 8 when 0.
+  uint32 r = 5;
+  // Parallelization parameter p. Defaults to 1 when 0.
+  uint32 p = 6;
+  // Output key length in bytes. Defaults to 32 when 0.
+  uint32 key_len = 7;
+}
+
+// ── PBKDF2 ───────────────────────────────────────────────────────────────
+
+// Input for HashPbkdf2: derive a password hash using PBKDF2-HMAC (RFC 8018).
+message HashPbkdf2Input {
+  // The password to hash, taken as raw UTF-8 bytes.
+  string password = 1;
+  // The salt, decoded to bytes per `salt_encoding`. Required, non-empty.
+  string salt = 2;
+  // Decoding for `salt`: "base64" (default when empty), "base64url", "hex",
+  // or "utf8".
+  string salt_encoding = 3;
+  // Iteration count. Defaults to 600000 when 0 (OWASP's 2023 recommendation
+  // for PBKDF2-HMAC-SHA256).
+  uint32 iterations = 4;
+  // The underlying HMAC hash (case-insensitive): sha1, sha256 (default),
+  // sha384, or sha512.
+  string hash_algorithm = 5;
+  // Output key length in bytes. Defaults to 32 when 0.
+  uint32 key_len = 6;
+}
+
+// ── Shared hash result ──────────────────────────────────────────────────
+
+// The result of a Hash* node. On success `phc_hash` is a single self-
+// contained, storable string (safe to persist verbatim and hand to Verify /
+// the matching per-algorithm Verify* node); `hash_hex`/`hash_base64`/
+// `salt_base64` additionally expose the raw derived key and salt for
+// callers that need them directly. bcrypt has no separable raw key in this
+// package (its crypt-string IS the artifact), so those three fields are
+// empty for algorithm "bcrypt". On failure every field is empty except
+// `error`.
+message PasswordHash {
+  // The normalized algorithm actually used: "argon2id", "bcrypt", "scrypt",
+  // or "pbkdf2-sha1"/"pbkdf2-sha256"/"pbkdf2-sha384"/"pbkdf2-sha512".
+  string algorithm = 1;
+  // Self-contained, storable hash string. For argon2id this is the standard
+  // PHC string (interoperable with the Argon2 reference implementation and
+  // other PHC-compliant libraries); for bcrypt this is the native bcrypt
+  // crypt string ($2a$/$2b$/$2y$, interoperable with any bcrypt
+  // implementation); for scrypt/pbkdf2 this is this package's own
+  // documented encoding (`$scrypt$n=..,r=..,p=..$<salt-b64>$<hash-b64>` /
+  // `$pbkdf2-sha256$i=..$<salt-b64>$<hash-b64>`) — round-trips through this
+  // package's own Verify*/ParsePhcString nodes but is not claimed to match
+  // any third-party library's scrypt/pbkdf2 string format.
+  string phc_hash = 2;
+  // Raw derived key, lowercase hex. Empty for bcrypt.
+  string hash_hex = 3;
+  // Raw derived key, standard base64. Empty for bcrypt.
+  string hash_base64 = 4;
+  // Salt actually used, standard base64. Empty for bcrypt.
+  string salt_base64 = 5;
+  // Stable error token on failure (e.g. EMPTY_SALT, SALT_TOO_SHORT,
+  // INVALID_PARAMS, PASSWORD_TOO_LONG, UNKNOWN_HASH_ALGORITHM); empty on
+  // success.
+  string error = 6;
+}
+
+// ── Verify (per-algorithm and unified) ────────────────────────────────────
+
+// Input shared by every Verify* node and the unified Verify node: a
+// candidate password plus the stored hash string to check it against.
+message VerifyInput {
+  // The candidate password to check.
+  string password = 1;
+  // The stored hash string, as produced by the matching Hash* node's
+  // `phc_hash` (or, for VerifyArgon2id/VerifyBcrypt, any PHC-string/
+  // bcrypt-crypt-string producer).
+  string phc_hash = 2;
+}
+
+// The result of a Verify* node. A clean non-match is NOT an error: `matches`
+// is false with `error` empty. The comparison is constant-time (the
+// underlying library never early-outs on the first differing byte).
+message VerifyResult {
+  // True iff `password` hashes to the value encoded in `phc_hash` under its
+  // own embedded parameters.
+  bool matches = 1;
+  // The algorithm identified from `phc_hash` (see PasswordHash.algorithm).
+  string algorithm = 2;
+  // Stable error token on failure to even attempt the comparison: EMPTY_INPUT
+  // (empty `phc_hash` — an empty candidate `password` is a legitimate,
+  // non-error comparison), UNKNOWN_HASH_FORMAT (`phc_hash` isn't parseable
+  // at all), or — for the per-algorithm Verify* nodes only —
+  // WRONG_ALGORITHM (`phc_hash` parses fine but is for a different
+  // algorithm than this node verifies). Empty whenever `matches` was
+  // actually computed (including a clean false — a wrong password is not
+  // an error).
+  string error = 3;
+}
+
+// ── ParsePhcString ─────────────────────────────────────────────────────
+
+// Input for ParsePhcString: inspect a stored hash string without verifying
+// anything against it.
+message ParsePhcStringInput {
+  // The stored hash string (any of this package's four Hash* output
+  // formats).
+  string phc_hash = 1;
+}
+
+// The algorithm, parameters, and salt read out of a stored hash string.
+message PhcInfo {
+  // The identified algorithm (see PasswordHash.algorithm), or "unknown" if
+  // `phc_hash` didn't match any recognized format.
+  string algorithm = 1;
+  // The cost/tuning parameters embedded in the hash, as parsed. Argon2id:
+  // {"v","m","t","p"} (version, memory KiB, iterations, parallelism).
+  // bcrypt: {"cost"}. scrypt: {"n","r","p"}. pbkdf2: {"i","hash"}
+  // (iterations, underlying HMAC hash).
+  map<string, string> params = 2;
+  // Salt, standard base64. Empty for bcrypt (its crypt-string salt uses
+  // bcrypt's own non-standard base64 alphabet, not re-encoded here) and
+  // whenever `error` is set.
+  string salt_base64 = 3;
+  // Stable error token (EMPTY_INPUT, UNKNOWN_HASH_FORMAT) whenever the
+  // algorithm and its parameters could not be confidently identified and
+  // parsed; empty on success. `algorithm` is always "unknown" when this is
+  // set.
+  string error = 4;
+}
+
+// ── NeedsRehash ────────────────────────────────────────────────────────
+
+// Input for NeedsRehash: decide whether a stored hash's embedded cost
+// parameters have fallen below a caller-chosen current target (e.g. after
+// raising the site-wide Argon2id memory cost), so it should be re-hashed
+// next time the plaintext password is available (typically right after a
+// successful login).
+message NeedsRehashInput {
+  // The stored hash string to check.
+  string phc_hash = 1;
+  // The minimum acceptable value for each tuning parameter, using the same
+  // keys as PhcInfo.params for the hash's algorithm (e.g. {"m":"65536",
+  // "t":"3","p":"4"} for argon2id, {"cost":"12"} for bcrypt, {"n":"16384",
+  // "r":"8","p":"1"} for scrypt, {"i":"600000"} for pbkdf2). A key absent
+  // from `target_params` is not checked.
+  map<string, string> target_params = 2;
+}
+
+// The rehash decision plus the parsed parameters it was based on.
+message NeedsRehashResult {
+  // True iff any parameter present in both `target_params` and the hash's
+  // own parsed params is strictly below its target.
+  bool needs_rehash = 1;
+  // The algorithm identified from `phc_hash`.
+  string algorithm = 2;
+  // The hash's own parsed parameters (same keys as PhcInfo.params).
+  map<string, string> current_params = 3;
+  // Stable error token (UNKNOWN_HASH_FORMAT) on failure; empty on success.
+  string error = 4;
+}

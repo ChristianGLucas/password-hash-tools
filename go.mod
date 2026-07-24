@@ -1,0 +1,10 @@
+module christiangeorgelucas/password-hash-tools
+
+go 1.24.0
+
+require (
+	golang.org/x/crypto v0.47.0
+	google.golang.org/protobuf v1.36.11
+)
+
+require golang.org/x/sys v0.40.0 // indirect
